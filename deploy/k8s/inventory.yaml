@@ -1,0 +1,32 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: inventory }
+spec:
+  # NOTE: this demo keeps seat counts IN MEMORY, so 2 replicas would each have
+  # their own counts. Real inventory would use a shared database; then
+  # `replicas: 3` is all it takes to scale.
+  replicas: 1
+  selector: { matchLabels: { app: inventory } }
+  template:
+    metadata: { labels: { app: inventory } }
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: inventory
+          image: go-microservices/inventory:dev
+          imagePullPolicy: IfNotPresent
+          envFrom: [{ configMapRef: { name: common } }]
+          ports: [{ name: grpc, containerPort: 9090 }]
+          # Kubernetes calls the standard gRPC health service directly (k8s 1.24+).
+          readinessProbe: { grpc: { port: 9090 }, periodSeconds: 5 }   # ready → receives traffic
+          livenessProbe: { grpc: { port: 9090 }, periodSeconds: 10 }   # dead → restarted
+          resources:
+            requests: { cpu: 50m, memory: 32Mi }   # what the scheduler reserves for the pod
+            limits: { memory: 128Mi }              # above this the pod is killed (OOM)
+---
+apiVersion: v1
+kind: Service
+metadata: { name: inventory }
+spec:
+  selector: { app: inventory }
+  ports: [{ name: grpc, port: 9090 }]

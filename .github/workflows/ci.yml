@@ -1,0 +1,88 @@
+name: CI
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: "1.23" }
+      - name: Resolve modules
+        run: go mod tidy
+      - run: go vet ./...
+      - name: Unit + in-process end-to-end tests (race detector)
+        run: go test -race -count=1 ./...
+      - uses: actions/upload-artifact@v4
+        with: { name: go-modules, path: "go.mod\ngo.sum" }
+
+  compose:
+    name: Docker Compose end-to-end (real Kafka + Jaeger)
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose up -d --build
+      - name: Wait for booking API
+        run: for i in $(seq 1 60); do curl -fs localhost:8080/healthz && break; sleep 2; done
+      - name: Book, then expect an email from notification-service
+        run: |
+          set -e
+          for i in $(seq 1 30); do
+            code=$(curl -s -o /tmp/b.json -w '%{http_code}' -X POST localhost:8080/api/v1/bookings \
+                   -d '{"flightId":"6E-2031","seats":2,"email":"ci@example.com"}')
+            [ "$code" = 201 ] && break; sleep 2
+          done
+          cat /tmp/b.json
+          for i in $(seq 1 60); do
+            curl -s localhost:8081/metrics | tee /tmp/m.json; echo
+            grep -q '"processed":[1-9]' /tmp/m.json && break; sleep 2
+          done
+          grep -q '"processed":[1-9]' /tmp/m.json
+      - name: The trace reached Jaeger
+        run: |
+          for i in $(seq 1 20); do
+            curl -s "localhost:16686/api/traces?service=booking&limit=5" | grep -q '"notification"' && { echo "trace spans booking → notification"; exit 0; }
+            sleep 2
+          done
+          echo "no cross-service trace found"; exit 1
+      - if: always()
+        run: docker compose logs --tail=80
+
+  kubernetes:
+    name: Deploy to a kind cluster
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: helm/kind-action@v1
+        with: { cluster_name: travel }
+      - name: Build and load images
+        run: |
+          for s in inventory booking notification; do
+            docker build -q --build-arg SERVICE=$s -t go-microservices/$s:dev .
+            kind load docker-image go-microservices/$s:dev --name travel
+          done
+      - run: kubectl apply -k deploy/k8s
+      - name: Wait for rollouts
+        run: |
+          for d in kafka inventory booking notification; do kubectl -n travel rollout status deploy/$d --timeout=240s; done
+      - name: Book through the cluster
+        run: |
+          kubectl -n travel port-forward svc/booking 8080:80 >/dev/null 2>&1 &
+          sleep 3
+          for i in $(seq 1 30); do
+            code=$(curl -s -o /tmp/b.json -w '%{http_code}' -X POST localhost:8080/api/v1/bookings \
+                   -d '{"flightId":"AI-865","seats":1,"email":"k8s@example.com"}')
+            [ "$code" = 201 ] && break; sleep 3
+          done
+          cat /tmp/b.json; [ "$code" = 201 ]
+          for i in $(seq 1 40); do
+            kubectl -n travel logs -l app=notification --tail=200 | grep -q "EMAIL SENT" && { echo "email sent in-cluster"; exit 0; }
+            sleep 3
+          done
+          exit 1
+      - if: always()
+        run: kubectl -n travel get pods -o wide; kubectl -n travel logs -l app=booking --tail=50

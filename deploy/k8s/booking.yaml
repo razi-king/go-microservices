@@ -1,0 +1,28 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: booking }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: booking } }
+  template:
+    metadata: { labels: { app: booking } }
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: booking
+          image: go-microservices/booking:dev
+          imagePullPolicy: IfNotPresent
+          envFrom: [{ configMapRef: { name: common } }]
+          ports: [{ name: http, containerPort: 8080 }]
+          readinessProbe: { httpGet: { path: /healthz, port: http }, periodSeconds: 5 }
+          livenessProbe: { httpGet: { path: /healthz, port: http }, periodSeconds: 10 }
+          resources:
+            requests: { cpu: 50m, memory: 32Mi }
+            limits: { memory: 128Mi }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: booking }
+spec:
+  selector: { app: booking }
+  ports: [{ name: http, port: 80, targetPort: http }]

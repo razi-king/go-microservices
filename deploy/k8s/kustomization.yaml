@@ -1,0 +1,18 @@
+# `kubectl apply -k deploy/k8s` applies every file below into namespace "travel".
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: travel
+resources:
+  - namespace.yaml
+  - kafka.yaml
+  - jaeger.yaml
+  - inventory.yaml
+  - booking.yaml
+  - notification.yaml
+# Shared settings live in one ConfigMap that every service reads (DRY).
+configMapGenerator:
+  - name: common
+    literals:
+      - KAFKA_BROKERS=kafka:9092
+      - ZIPKIN_URL=http://jaeger:9411/api/v2/spans
+      - INVENTORY_ADDR=inventory:9090

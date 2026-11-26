@@ -1,0 +1,59 @@
+// The CONTRACT between booking-service and inventory-service.
+//
+// A .proto file describes messages (data) and a service (functions) in a
+// language-neutral way. `protoc` GENERATES Go code from it (gen/inventory/v1),
+// and could generate Java, Python or TypeScript from the same file, so teams
+// in different languages share one source of truth.
+//
+// RULES FOR CHANGING IT SAFELY (backward compatibility):
+//   - never change or reuse a field NUMBER; numbers, not names, go on the wire
+//   - add new fields with new numbers; old clients simply ignore them
+//   - to remove a field, mark its number `reserved`
+syntax = "proto3";
+
+package inventory.v1;
+
+option go_package = "github.com/razi-king/go-microservices/gen/inventory/v1;inventoryv1";
+
+service InventoryService {
+  // How many seats are left on a flight.
+  rpc GetAvailability(GetAvailabilityRequest) returns (Availability);
+
+  // Reserve seats. IDEMPOTENT: calling it again with the same reservation_id
+  // returns the original result instead of reserving twice. That is what
+  // makes it safe for the client to RETRY after a timeout.
+  rpc ReserveSeats(ReserveSeatsRequest) returns (ReserveSeatsResponse);
+
+  // Give seats back (booking cancelled, or a later step failed). Idempotent too.
+  rpc ReleaseSeats(ReleaseSeatsRequest) returns (ReleaseSeatsResponse);
+}
+
+message GetAvailabilityRequest {
+  string flight_id = 1; // e.g. "6E-2031"
+}
+
+message Availability {
+  string flight_id = 1;
+  int32 capacity = 2;
+  int32 available = 3;
+}
+
+message ReserveSeatsRequest {
+  string reservation_id = 1; // chosen by the caller (the booking id): the idempotency key
+  string flight_id = 2;
+  int32 seats = 3;
+}
+
+message ReserveSeatsResponse {
+  string reservation_id = 1;
+  int32 remaining = 2;  // seats left after this reservation
+  bool replayed = 3;    // true if this was a retry of an earlier identical call
+}
+
+message ReleaseSeatsRequest {
+  string reservation_id = 1;
+}
+
+message ReleaseSeatsResponse {
+  bool released = 1; // false if it was already released (still a success)
+}

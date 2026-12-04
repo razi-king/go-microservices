@@ -1,0 +1,13 @@
+# All three services plus a launcher in one image, for single-container hosts
+# (Render free plan). Kubernetes and docker compose keep using ./Dockerfile.
+FROM golang:1.23-alpine AS build
+WORKDIR /src
+COPY . .
+RUN go mod tidy \
+ && for s in booking inventory notification; do CGO_ENABLED=0 go build -ldflags "-s -w" -o /out/$s ./services/$s/cmd; done \
+ && CGO_ENABLED=0 go build -ldflags "-s -w" -o /out/allinone ./cmd/allinone
+
+FROM gcr.io/distroless/static-debian12:nonroot
+COPY --from=build /out/ /
+USER nonroot:nonroot
+ENTRYPOINT ["/allinone"]

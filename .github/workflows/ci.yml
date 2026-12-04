@@ -24,6 +24,8 @@ jobs:
     needs: test
     steps:
       - uses: actions/checkout@v4
+      - name: Build the single-container image (Render free plan)
+        run: docker build -f Dockerfile.allinone -t go-microservices/allinone .
       - run: docker compose up -d --build
       - name: Wait for booking API
         run: for i in $(seq 1 60); do curl -fs localhost:8080/healthz && break; sleep 2; done

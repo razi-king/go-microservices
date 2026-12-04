@@ -38,7 +38,13 @@ func main() {
 	}
 	defer conn.Close()
 
-	bus := events.NewKafka(strings.Split(runner.Env("KAFKA_BROKERS", "localhost:9092"), ","))
+	// plaintext locally; TLS + SASL when KAFKA_SASL_* / KAFKA_CA_CERT are set (managed Kafka)
+	sec, err := events.SecurityFromEnv()
+	if err != nil {
+		slog.Error("kafka security settings", "err", err)
+		os.Exit(1)
+	}
+	bus := events.NewKafka(strings.Split(runner.Env("KAFKA_BROKERS", "localhost:9092"), ","), sec)
 	defer bus.Close()
 
 	store := app.NewStore()

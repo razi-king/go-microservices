@@ -15,14 +15,19 @@ import (
 type KafkaBus struct {
 	brokers []string
 	writer  *kafka.Writer
+	dialer  *kafka.Dialer // used by readers; carries the same TLS/SASL as the writer
 }
 
-// NewKafka creates a bus. Topics are auto-created by the broker on first use.
-func NewKafka(brokers []string) *KafkaBus {
+// NewKafka creates a bus. Locally topics are auto-created on first use; managed
+// Kafka (Aiven) usually disables that, so create them there first.
+// sec is the zero value for a local broker, or SecurityFromEnv() for a managed one.
+func NewKafka(brokers []string, sec Security) *KafkaBus {
 	return &KafkaBus{
 		brokers: brokers,
+		dialer:  &kafka.Dialer{Timeout: 10 * time.Second, DualStack: true, TLS: sec.TLS, SASLMechanism: sec.SASL},
 		writer: &kafka.Writer{
-			Addr: kafka.TCP(brokers...),
+			Addr:      kafka.TCP(brokers...),
+			Transport: &kafka.Transport{TLS: sec.TLS, SASL: sec.SASL},
 			// Hash partitioner: partition = hash(key) % partitions, so one
 			// booking's events always land on the same partition, in order.
 			Balancer:               &kafka.Hash{},
@@ -52,6 +57,7 @@ func (k *KafkaBus) Publish(ctx context.Context, topic string, msgs ...Message) e
 func (k *KafkaBus) Subscribe(ctx context.Context, topic, group string, h Handler) error {
 	r := kafka.NewReader(kafka.ReaderConfig{
 		Brokers:     k.brokers,
+		Dialer:      k.dialer,
 		GroupID:     group,
 		Topic:       topic,
 		StartOffset: kafka.FirstOffset, // a brand-new group starts from the oldest message

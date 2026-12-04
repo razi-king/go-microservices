@@ -64,3 +64,24 @@ deploy/k8s              Kustomize: Deployments, Services, probes, limits, Config
 
 ---
 Built by **Razi King** · Go backend engineer in travel tech · see also [flight-search-aggregator](https://github.com/razi-king/flight-search-aggregator) and [booking-engine](https://github.com/razi-king/booking-engine)
+
+## Run it live on one free container (Render + Aiven Kafka)
+
+Free hosts give one container per service, and Kafka isn't on Render's free plan, so the live demo uses:
+
+- **`Dockerfile.allinone`**: builds the three services plus `cmd/allinone`, a small launcher. Each service is still
+  its own process; booking calls inventory over gRPC on loopback, and the launcher exposes one public port
+  (`/` landing page, `/notifications/*` → notification-service, everything else → booking-service). If any service
+  dies, the launcher stops the rest and exits so the platform restarts the set.
+- **Aiven's free Kafka** over TLS + SASL/SCRAM. `pkg/events/security.go` reads it from the environment, so the same
+  code still runs plaintext against the local broker:
+
+| Variable | Example |
+|---|---|
+| `KAFKA_BROKERS` | `my-kafka-razi.l.aivencloud.com:12345` (the SASL port) |
+| `KAFKA_SASL_USERNAME` / `KAFKA_SASL_PASSWORD` | `avnadmin` / … |
+| `KAFKA_SASL_MECHANISM` | `SCRAM-SHA-256` (default), `SCRAM-SHA-512` or `PLAIN` |
+| `KAFKA_CA_CERT` | the service's CA certificate, PEM text |
+
+Aiven's free tier disables topic auto-creation, so create `booking-events` and `booking-events.dlq` first.
+
